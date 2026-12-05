@@ -16,7 +16,7 @@ const local = '127.0.0.1';
 const role = 'slotting_test_runtime';
 const password = () => randomBytes(24).toString('hex');
 const origin = 'https://slotting.test';
-const env = { ADMIN_ID: 'fixture', ADMIN_PASSWORD: password(), SESSION_SECRET: password(), PDA_INTEGRATION_TOKEN: password() };
+const env = { ADMIN_USERNAME: 'fixture', ADMIN_PASSWORD: password(), ADMIN_SESSION_SECRET: password(), PDA_INTEGRATION_TOKEN: password() };
 let cluster, dir, running, owner, runtime, url, config, api, cookie;
 
 before(async () => {
@@ -44,7 +44,7 @@ before(async () => {
   config = connectionConfig(`postgresql://${role}:${rp}${base}`);
   runtime = new pg.Pool(config);
   api = makeHandler({ database: () => runtime, env });
-  const login = await call('admin/login', { id: env.ADMIN_ID, password: env.ADMIN_PASSWORD });
+  const login = await call('admin/login', { id: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD });
   assert.equal(login.status, 200);
   cookie = login.headers.get('set-cookie').split(';')[0];
 });

@@ -4,6 +4,17 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "check": "node --check js/pda.js && node --check js/modeRouter.js && node --check js/pda-item-first.js && node --check js/pda-location-first.js && node --check js/admin.js && node --check js/taskFlow.js"
+    "check": "for f in js/*.js api/*.js server/*.js scripts/*.mjs tests/*.mjs; do node --check \"$f\" || exit; done",
+    "build": "node scripts/build.mjs",
+    "db:migrate": "node scripts/migrate.mjs"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "embedded-postgres": "^18.7.0-beta.19"
+  },
+  "engines": {
+    "node": "24.x"
   }
 }

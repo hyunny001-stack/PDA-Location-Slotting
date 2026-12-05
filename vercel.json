@@ -1,0 +1,22 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "regions": ["sin1"],
+  "rewrites": [
+    { "source": "/api/:scope(pda|admin|integration)/:operation", "destination": "/api" },
+    { "source": "/PDA-Location-Slotting/:page(index|admin|menu).html", "destination": "/:page.html" },
+    { "source": "/PDA-Location-Slotting/js/:file", "destination": "/js/:file" },
+    { "source": "/PDA-Location-Slotting/css/:file", "destination": "/css/:file" },
+    { "source": "/PDA-Location-Slotting/", "destination": "/index.html" }
+  ],
+  "headers": [
+    { "source": "/(.*)", "headers": [
+      { "key": "X-Content-Type-Options", "value": "nosniff" },
+      { "key": "X-Frame-Options", "value": "DENY" },
+      { "key": "Referrer-Policy", "value": "same-origin" }
+    ] },
+    { "source": "/:path*.html", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }
+  ]
+}

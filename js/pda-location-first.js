@@ -1,5 +1,5 @@
 import { playPassFeedback, playFailFeedback } from './audioFeedback.js';
-import { CONFIG } from './config.js';
+import { apiFetch } from './apiClient.js?v=neon1';
 import {
   isExpectedItem,
   isExpectedLocation,
@@ -12,36 +12,6 @@ const CLAIM_REFRESH_MS = 60_000;
 const NEXT_TASK_DELAY_MS = 1_200;
 const NO_WORK_REFRESH_MS = 5_000;
 
-async function sbFetch(path, options = {}) {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 5_000);
-  try {
-    const response = await fetch(`${CONFIG.SUPABASE_URL}/rest/v1/${path}`, {
-      ...options,
-      headers: {
-        apikey: CONFIG.SUPABASE_ANON_KEY,
-        Authorization: `Bearer ${CONFIG.SUPABASE_ANON_KEY}`,
-        'Content-Type': 'application/json',
-        ...(options.headers || {}),
-      },
-      signal: controller.signal,
-    });
-    if (response.status === 204) return { data: [], error: null };
-    const text = await response.text();
-    const data = text ? JSON.parse(text) : [];
-    if (!response.ok) {
-      return {
-        data: null,
-        error: new Error(data?.message || data?.hint || response.statusText),
-      };
-    }
-    return { data, error: null };
-  } catch (error) {
-    return { data: null, error };
-  } finally {
-    clearTimeout(timeoutId);
-  }
-}
 
 function getDeviceId() {
   const stored = localStorage.getItem(DEVICE_KEY);
@@ -360,23 +330,17 @@ async function handleToScan(rawValue) {
     return;
   }
 
-  const logResult = await withRetry(() => sbFetch(
-    'placement_logs?on_conflict=idempotency_key',
+  const logResult = await withRetry(() => apiFetch(
+    'pda/placement',
     {
       method: 'POST',
-      headers: {
-        Prefer: 'resolution=merge-duplicates,return=representation',
-      },
-      body: JSON.stringify({
+      body: {
         idempotency_key: placementIdempotencyKey(state.mapping.id, target.location),
         mapping_id: state.mapping.id,
-        item_code: state.mapping.item_code,
-        from_location: state.mapping.from_location,
+        device_id: deviceId,
         scanned_to: target.location,
-        to_display: state.mapping.to_display,
         result: 'pass',
-        pda_ua: navigator.userAgent,
-      }),
+      },
     },
   ));
   if (logResult.error) {
@@ -400,8 +364,8 @@ async function handleToScan(rawValue) {
 }
 
 async function loadCompletedLocations(mappingId) {
-  const { data, error } = await sbFetch(
-    `placement_logs?select=scanned_to&mapping_id=eq.${encodeURIComponent(mappingId)}&result=eq.pass`,
+  const { data, error } = await apiFetch(
+    'pda/progress', { method: 'POST', body: { ids: [mappingId] } },
   );
   if (error) throw error;
   state.completedLocations = new Set(
@@ -410,9 +374,9 @@ async function loadCompletedLocations(mappingId) {
 }
 
 async function claimNextTask() {
-  return withRetry(() => sbFetch('rpc/claim_next_item_mapping', {
+  return withRetry(() => apiFetch('pda/claim-next', {
     method: 'POST',
-    body: JSON.stringify({ p_device_id: deviceId }),
+    body: { p_device_id: deviceId },
   }));
 }
 
@@ -430,12 +394,12 @@ async function verifyClaimOwnership() {
   if (claimBlocked || !state.mapping) return false;
   const generation = claimGeneration;
   const mappingId = state.mapping.id;
-  const { data, error } = await withRetry(() => sbFetch('rpc/renew_item_mapping_claim', {
+  const { data, error } = await withRetry(() => apiFetch('pda/renew', {
     method: 'POST',
-    body: JSON.stringify({
+    body: {
       p_mapping_id: mappingId,
       p_device_id: deviceId,
-    }),
+    },
   }));
   if (generation !== claimGeneration || state.mapping?.id !== mappingId) return false;
   if (claimBlocked) return false;
@@ -447,8 +411,8 @@ async function verifyClaimOwnership() {
 }
 
 async function readCurrentMappingStatus() {
-  return withRetry(() => sbFetch(
-    `item_mappings?select=status&id=eq.${encodeURIComponent(state.mapping.id)}&limit=1`,
+  return withRetry(() => apiFetch(
+    `pda/status?id=${encodeURIComponent(state.mapping.id)}`,
   ));
 }
 
@@ -487,12 +451,12 @@ async function finalizeCurrentMapping() {
   }
   if (!await verifyClaimOwnership()) return;
 
-  const completion = await withRetry(() => sbFetch('rpc/complete_item_mapping', {
+  const completion = await withRetry(() => apiFetch('pda/complete', {
     method: 'POST',
-    body: JSON.stringify({
+    body: {
       p_mapping_id: mappingId,
       p_device_id: deviceId,
-    }),
+    },
   }));
   if (generation !== claimGeneration || state.mapping?.id !== mappingId) return;
   if (!completion.error && completion.data === true) {

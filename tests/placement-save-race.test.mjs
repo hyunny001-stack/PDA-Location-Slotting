@@ -25,14 +25,14 @@ function harness() {
   const context = vm.createContext({ console, document, navigator: { userAgent: 'F4-local-mock' }, AbortController,
     setTimeout(f, ms) { const id = ++nextTimer; timers.set(id, { f, ms }); if (ms === 300) queueMicrotask(f); return id; }, clearTimeout: id => timers.delete(id),
     playPassFeedback: () => feedback.push('pass'), playFailFeedback: () => feedback.push('fail'),
-    CONFIG: { SUPABASE_URL: 'http://blocked.invalid', SUPABASE_ANON_KEY: 'mock' },
+    apiFetch() { throw new Error('Unmocked transport'); },
     fetch() { throw new Error('EXTERNAL NETWORK FORBIDDEN'); } });
   // Only replace module imports with injected dependencies; business functions are unchanged.
   const source = readFileSync(new URL('../js/pda-item-first.js', import.meta.url), 'utf8').replace(/^import .*;\r?\n/gm, '');
   vm.runInContext(source + `\nglobalThis.probe = {
     get state() { return state; }, scan: handleStep3Scan, load: handleStep1Scan,
     seed(m) { state.currentMapping=m; state.screen='STEP3'; render(); },
-    setTransport(fn) { sbFetch=fn; }
+    setTransport(fn) { apiFetch=fn; }
   };`, context);
   const api = context.probe;
   return { api, feedback, elements, document, timers,
@@ -42,14 +42,14 @@ function harness() {
 function backend(m = mapping()) {
   const rows = new Map(), calls = []; let loseAck = 0;
   const transport = async (path, options = {}) => {
-    const body = options.body ? JSON.parse(options.body) : null; calls.push({ path, body });
-    if (path.startsWith('item_mappings?')) return ok([m]);
-    if (path.startsWith('placement_logs') && options.method === 'POST') {
+    const body = options.body ?? null; calls.push({ path, body });
+    if (path.startsWith('pda/lookup?')) return ok([m]);
+    if (path === 'pda/placement' && options.method === 'POST') {
       rows.set(body.idempotency_key, body);
       if (loseAck-- > 0) return bad();
       return ok([body]);
     }
-    if (path.startsWith('placement_logs?select')) return ok([...rows.values()].map(r => ({ scanned_to: r.scanned_to })));
+    if (path === 'pda/progress') return ok([...rows.values()].map(r => ({ scanned_to: r.scanned_to })));
     throw new Error('Unmocked path ' + path);
   };
   return { rows, calls, transport, set loseAck(n) { loseAck = n; }, writes: () => calls.filter(c => c.body?.scanned_to) };
@@ -84,8 +84,8 @@ for (const failure of [false, true]) {
     const b = mapping('mapping-b', ['OTHER-TO']), db = backend(b); let aWrites = 0, bWrites = 0;
     h.api.seed(mapping());
     h.api.setTransport((p, o) => {
-      if (o?.method === 'POST') {
-        const body = JSON.parse(o.body);
+      if (p === 'pda/placement') {
+        const body = o.body;
         if (body.mapping_id === 'mapping-a') { aWrites++; return gateA.promise; }
         bWrites++; return gateB.promise;
       }

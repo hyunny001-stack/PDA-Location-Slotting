@@ -1,6 +1,14 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
+  <script>
+    (() => {
+      const NEW_ORIGIN = 'https://dio-pda-slotting.vercel.app';
+      if (location.hostname === 'github.io' || location.hostname.endsWith('.github.io')) {
+        location.replace(NEW_ORIGIN + location.pathname + location.search + location.hash);
+      }
+    })();
+  </script>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
   <meta name="mobile-web-app-capable" content="yes">
@@ -10,6 +18,6 @@
 </head>
 <body>
 <div class="app" id="app"></div>
-<script type="module" src="js/pda.js?v=20260921b"></script>
+<script type="module" src="js/pda.js?v=neon1"></script>
 </body>
 </html>

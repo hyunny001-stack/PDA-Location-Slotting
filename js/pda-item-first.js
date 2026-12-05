@@ -1,31 +1,6 @@
 import { playPassFeedback, playFailFeedback } from './audioFeedback.js';
-import { CONFIG } from './config.js';
+import { apiFetch } from './apiClient.js?v=neon1';
 
-// ── Supabase 직접 fetch (AbortController 5초 타임아웃) ──
-async function sbFetch(path, options = {}) {
-  const controller = new AbortController();
-  const tid = setTimeout(() => controller.abort(), 5000);
-  try {
-    const res = await fetch(CONFIG.SUPABASE_URL + '/rest/v1/' + path, {
-      ...options,
-      headers: {
-        'apikey': CONFIG.SUPABASE_ANON_KEY,
-        'Authorization': 'Bearer ' + CONFIG.SUPABASE_ANON_KEY,
-        'Content-Type': 'application/json',
-        ...(options.headers || {}),
-      },
-      signal: controller.signal,
-    });
-    clearTimeout(tid);
-    if (res.status === 204) return { data: [], error: null };
-    const data = await res.json();
-    if (!res.ok) return { data: null, error: new Error(data?.message || res.statusText) };
-    return { data, error: null };
-  } catch (e) {
-    clearTimeout(tid);
-    return { data: null, error: e };
-  }
-}
 
 // ── 상태 ──
 // currentMapping    : 품번에 연결된 단일 매핑
@@ -352,11 +327,9 @@ async function handleStep1Scan(rawValue) {
     input.value = '';
   }
 
-  const safe = value.replace(/[%_\\]/g, '\\$&');
-  const enc = encodeURIComponent(safe);
 
-  const byItem = await withRetry(() => sbFetch(
-    `item_mappings?select=*&item_code=ilike.${enc}&status=eq.active`
+  const byItem = await withRetry(() => apiFetch(
+    `pda/lookup?item_code=${encodeURIComponent(value)}`
   ));
 
   if (byItem.error) {
@@ -387,9 +360,8 @@ async function handleStep1Scan(rawValue) {
 // DB에서 이미 완료된 로케이션 로드 (앱 재시작 시 복원)
 async function loadCompletedLocations(mappingIds) {
   if (!mappingIds.length) return;
-  const idList = mappingIds.map(id => encodeURIComponent(id)).join(',');
-  const { data } = await sbFetch(
-    `placement_logs?select=scanned_to&mapping_id=in.(${idList})&result=eq.pass`
+  const { data } = await apiFetch(
+    'pda/progress', { method: 'POST', body: { ids: mappingIds } }
   );
   state.completedLocations = new Set(
     (data ?? []).map(l => (l.scanned_to ?? '').toLowerCase())
@@ -442,25 +414,18 @@ async function handleStep3Scan(value) {
   const isDuplicate     = state.completedLocations.has(value.toLowerCase());
   const isPass          = isValidLocation && !isDuplicate;
 
-  const logResult = await withRetry(() => sbFetch(
-    'placement_logs?on_conflict=idempotency_key',
+  const logResult = await withRetry(() => apiFetch(
+    'pda/placement',
     {
       method: 'POST',
-      headers: {
-        Prefer: 'resolution=merge-duplicates,return=representation',
-      },
-      body: JSON.stringify({
+      body: {
         idempotency_key: isPass
           ? placementIdempotencyKey(mapping.id, value)
           : null,
         mapping_id: mapping.id,
-        item_code: mapping.item_code,
-        from_location: mapping.from_location,
         scanned_to: value,
-        to_display: mapping.to_display,
         result: isPass ? 'pass' : 'fail',
-        pda_ua: navigator.userAgent,
-      }),
+      },
     },
   ));
 

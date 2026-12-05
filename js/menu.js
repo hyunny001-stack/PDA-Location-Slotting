@@ -1,4 +1,5 @@
-import { CONFIG } from './config.js';
+import { CONFIG } from './config.js?v=neon1';
+import { apiFetch } from './apiClient.js?v=neon1';
 
 // Start screen for the worker: empty-location survey, then location moves. Move jobs come from the
 // slotting app (prototype-server "PDA로 작업 등록"). Putaway itself is done in WMS with its own PDA flow.
@@ -14,20 +15,8 @@ export function menuLinks(config = CONFIG) {
 }
 
 async function loadActiveJobs() {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 5_000);
-  try {
-    const response = await fetch(`${CONFIG.SUPABASE_URL}/rest/v1/item_mappings?select=from_location&status=eq.active`, {
-      headers: { apikey: CONFIG.SUPABASE_ANON_KEY, Authorization: `Bearer ${CONFIG.SUPABASE_ANON_KEY}` },
-      signal: controller.signal,
-    });
-    if (!response.ok) return null;
-    return countActiveJobs(await response.json());
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timeoutId);
-  }
+  const { data, error } = await apiFetch('pda/count');
+  return error || !Number.isInteger(data?.count) ? null : data.count;
 }
 
 function esc(value) {

@@ -41,13 +41,13 @@ test('기본 URL은 최초설계 품번우선 이동만 실행한다', async () 
   ]);
 
   assert.match(loader, /selectPdaModule\(window\.location\.search\)/);
-  assert.match(loader, /import\(`\.\/\$\{moduleName\}\?v=20260921b`\)/);
+  assert.match(loader, /import\(`\.\/\$\{moduleName\}\?v=neon1`\)/);
   assert.match(itemFirst, /screen:\s*'STEP1'/);
   assert.match(itemFirst, /품번 QR을/);
-  assert.match(itemFirst, /item_code=ilike\.\$\{enc\}&status=eq\.active/);
+  assert.match(itemFirst, /pda\/lookup\?item_code=\$\{encodeURIComponent/);
   assert.match(itemFirst, /state\.allMappings\s*=\s*byItem\.data/);
   assert.match(itemFirst, /state\.screen\s*=\s*'STEP3'/);
-  assert.doesNotMatch(itemFirst, /claim_next_item_mapping/);
+  assert.doesNotMatch(itemFirst, /pda\/claim-next/);
   assert.doesNotMatch(itemFirst, /FROM 로케이션 QR을 스캔하세요/);
 });
 
@@ -64,8 +64,8 @@ test('location-first URL은 FROM→품번→TO 이동 전용 흐름을 실행한
   assert.match(locationFirst, /FROM 로케이션 QR을 스캔하세요/);
   assert.match(locationFirst, /STEP 2 · 품번/);
   assert.match(locationFirst, /STEP 3 · TO/);
-  assert.match(locationFirst, /claim_next_item_mapping/);
-  assert.match(locationFirst, /complete_item_mapping/);
+  assert.match(locationFirst, /pda\/claim-next/);
+  assert.match(locationFirst, /pda\/complete/);
   assert.match(locationFirst, /async function verifyClaimOwnership/);
   assert.match(locationFirst, /if \(!await verifyClaimOwnership\(\)\) return;/);
   assert.match(locationFirst, /function blockClaimedTask/);
@@ -74,7 +74,7 @@ test('location-first URL은 FROM→품번→TO 이동 전용 흐름을 실행한
   assert.match(locationFirst, /async function finalizeCurrentMapping/);
   assert.match(locationFirst, /case 'FINALIZING'/);
   assert.match(locationFirst, /case 'FINALIZE_ERROR'/);
-  assert.match(locationFirst, /item_mappings\?select=status&id=eq\.\$\{encodeURIComponent/);
+  assert.match(locationFirst, /pda\/status\?id=\$\{encodeURIComponent/);
   assert.match(locationFirst, /pendingTargets\(mapping, state\.completedLocations\)\.length === 0/);
   assert.doesNotMatch(locationFirst, /재고조사 시작|나의 조사 완료|정규 조사|재조사/);
 });
@@ -113,8 +113,7 @@ test('두 모드는 성공 로그 저장을 기다리고 멱등 upsert 재시도
   ]);
 
   for (const sourceText of [itemFirst, locationFirst]) {
-    assert.match(sourceText, /placement_logs\?on_conflict=idempotency_key/);
-    assert.match(sourceText, /resolution=merge-duplicates,return=representation/);
+    assert.match(sourceText, /pda\/placement/);
     assert.match(sourceText, /idempotency_key/);
   }
   assert.match(itemFirst, /if \(isPass && logResult\.error\)/);
@@ -124,6 +123,6 @@ test('두 모드는 성공 로그 저장을 기다리고 멱등 upsert 재시도
 test('분리된 PDA 모듈 캐시 버전을 배포한다', async () => {
   const html = await source('../index.html');
 
-  assert.match(html, /js\/pda\.js\?v=20260921b/);
+  assert.match(html, /js\/pda\.js\?v=neon1/);
   assert.doesNotMatch(html, /mode=item-first|mode=guided/);
 });

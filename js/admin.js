@@ -1,4 +1,44 @@
-import { supabase } from './supabaseClient.js';
+import { apiFetch } from './apiClient.js?v=neon1';
+
+const login = document.getElementById('adminLogin');
+const loginForm = document.getElementById('adminLoginForm');
+const workspace = document.getElementById('adminWorkspace');
+const loginFeedback = document.getElementById('adminLoginFeedback');
+let sessionGeneration = 0;
+function showSession(active) {
+  sessionGeneration++;
+  login.hidden = active;
+  workspace.hidden = !active;
+  if (!active) {
+    dashboardData = [];
+    dashBody.replaceChildren();
+    excelDownBtn.disabled = true;
+  }
+}
+
+async function adminRequest(operation, body) {
+  const result = await apiFetch(`admin/${operation}`, body === undefined ? { timeout: 15_000 }
+    : { method: 'POST', body, timeout: 15_000 });
+  if (result.status === 401) showSession(false);
+  return result;
+}
+
+loginForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = loginForm.querySelector('button');
+  button.disabled = true;
+  loginFeedback.textContent = '';
+  const { error } = await adminRequest('login', Object.fromEntries(new FormData(loginForm)));
+  button.disabled = false;
+  loginForm.elements.password.value = '';
+  if (error) loginFeedback.textContent = '로그인 실패: 관리자 ID와 비밀번호를 확인하세요.';
+  else { showSession(true); if (document.getElementById('dashboard').classList.contains('active')) loadDashboard(); }
+});
+document.getElementById('adminLogout').addEventListener('click', async () => {
+  const { error } = await adminRequest('logout', {});
+  if (error && !workspace.hidden) alert('로그아웃 실패: ' + error.message);
+  else showSession(false);
+});
 
 // SheetJS는 admin.html에서 script 태그로 로드
 const XLSX = window.XLSX;
@@ -25,6 +65,10 @@ const excelDownBtn    = document.getElementById('excelDownBtn');
 const checkAll        = document.getElementById('checkAll');
 
 let dashboardData = [];
+const initialSession = sessionGeneration;
+apiFetch('admin/session').then(({ error }) => {
+  if (initialSession === sessionGeneration && !error) showSession(true);
+});
 
 // ── 탭 전환 ──
 tabBtns.forEach(btn => {
@@ -86,16 +130,16 @@ function processRows(raw) {
     const item_code     = String(r[0] ?? '').trim();
     const from_location = String(r[1] ?? '').trim();
     const to_location   = String(r[2] ?? '').trim();
-    const qty           = parseInt(r[3], 10);
+    const qty           = Number(r[3]);
 
     let error = null;
     if (!item_code)           error = '품번 누락';
     else if (!from_location)  error = '현재 로케이션 누락';
     else if (!to_location)    error = '이동 로케이션 누락';
     else if (to_location.includes('~')) error = '범위 형식 불가 — 로케이션 1개씩 입력하세요';
-    else if (isNaN(qty) || qty < 1)    error = '수량은 1 이상 정수여야 합니다';
+    else if (!Number.isInteger(qty) || qty < 1 || qty > 2147483647)    error = '수량은 1 이상 정수여야 합니다';
     else {
-      const key = `${item_code}|${from_location}|${to_location.toLowerCase()}`;
+      const key = JSON.stringify([item_code, from_location, to_location.toLowerCase()]);
       if (seen.has(key)) error = '동일 TO 로케이션 중복';
       else seen.add(key);
     }
@@ -133,10 +177,12 @@ function esc(str) {
   return String(str)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
-// ── Supabase 저장: 같은 (품번+FROM)끼리 묶어서 1행으로 upsert ──
+// ── API 저장: 같은 (품번+FROM)끼리 묶어서 1행으로 upsert ──
 saveBtn.addEventListener('click', async () => {
   saveBtn.disabled = true;
   saveBtn.textContent = '저장 중…';
@@ -145,7 +191,7 @@ saveBtn.addEventListener('click', async () => {
   // (item_code, from_location) 기준으로 그룹핑
   const groupMap = new Map();
   for (const r of parsedRows) {
-    const key = `${r.item_code}|${r.from_location}`;
+    const key = JSON.stringify([r.item_code, r.from_location]);
     if (!groupMap.has(key)) {
       groupMap.set(key, {
         item_code:     r.item_code,
@@ -171,9 +217,7 @@ saveBtn.addEventListener('click', async () => {
     updated_at:    new Date().toISOString(),
   }));
 
-  const { error } = await supabase
-    .from('item_mappings')
-    .upsert(rows, { onConflict: 'item_code,from_location' });
+  const { error } = await adminRequest('upsert', rows);
 
   saveBtn.textContent = '전체 저장';
   if (error) {
@@ -208,17 +252,8 @@ bulkDeleteBtn.addEventListener('click', async () => {
 
   const ids = checked.map(cb => cb.dataset.id);
 
-  const { error: logErr } = await supabase
-    .from('placement_logs')
-    .delete()
-    .in('mapping_id', ids);
-  if (logErr) { alert('이력 삭제 실패: ' + logErr.message); return; }
-
-  const { error: mapErr } = await supabase
-    .from('item_mappings')
-    .delete()
-    .in('id', ids);
-  if (mapErr) { alert('이동지시건 삭제 실패: ' + mapErr.message); return; }
+  const { error } = await adminRequest('delete', { ids: ids });
+  if (error) { alert('이동지시건 삭제 실패: ' + error.message); return; }
 
   loadDashboard();
 });
@@ -233,16 +268,9 @@ async function loadDashboard() {
   bulkStatusSelect.value = '';
   dashBody.innerHTML = '<tr><td colspan="10" class="loading-cell">로딩 중…</td></tr>';
 
-  let query = supabase
-    .from('item_mappings')
-    .select('*, placement_logs(result, scanned_to)')
-    .order('created_at', { ascending: false });
-
-  if (statusFilter.value !== 'all') {
-    query = query.eq('status', statusFilter.value);
-  }
-
-  const { data, error } = await query;
+  const generation = sessionGeneration;
+  const { data, error } = await adminRequest(`mappings?status=${encodeURIComponent(statusFilter.value)}`);
+  if (generation !== sessionGeneration) return;
   if (error) {
     dashBody.innerHTML = `<tr><td colspan="10" class="loading-cell">오류: ${esc(error.message)}</td></tr>`;
     return;
@@ -325,33 +353,14 @@ async function deleteMapping(id, itemCode, fromLocation) {
   const ok = confirm(`[${itemCode} / ${fromLocation}] 이동지시건을 삭제하시겠습니까?\n스캔 이력도 모두 함께 삭제됩니다.`);
   if (!ok) return;
 
-  const { error: logErr } = await supabase
-    .from('placement_logs')
-    .delete()
-    .eq('mapping_id', id);
-
-  if (logErr) { alert('이력 삭제 실패: ' + logErr.message); return; }
-
-  const { error: mapErr } = await supabase
-    .from('item_mappings')
-    .delete()
-    .eq('id', id);
-
-  if (mapErr) { alert('이동지시건 삭제 실패: ' + mapErr.message); return; }
+  const { error } = await adminRequest('delete', { ids: [id] });
+  if (error) { alert('이동지시건 삭제 실패: ' + error.message); return; }
 
   loadDashboard();
 }
 
 async function updateStatus(id, status) {
-  const { error } = await supabase
-    .from('item_mappings')
-    .update({
-      status,
-      claimed_by: null,
-      claimed_at: null,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', id);
+  const { error } = await adminRequest('status', { ids: [id], status });
 
   if (error) { alert('상태 변경 실패: ' + error.message); return; }
   loadDashboard();
@@ -366,15 +375,7 @@ bulkCompleteBtn.addEventListener('click', async () => {
   if (!checked.length) return;
   const ids = checked.map(cb => cb.dataset.id);
   if (!confirm(`선택한 ${ids.length}건을 완료처리하시겠습니까?`)) return;
-  const { error } = await supabase
-    .from('item_mappings')
-    .update({
-      status: 'completed',
-      claimed_by: null,
-      claimed_at: null,
-      updated_at: new Date().toISOString(),
-    })
-    .in('id', ids);
+  const { error } = await adminRequest('status', { ids: ids, status: 'completed' });
   if (error) { alert('완료처리 실패: ' + error.message); return; }
   loadDashboard();
 });
@@ -388,15 +389,7 @@ bulkStatusSelect.addEventListener('change', async () => {
   if (!checked.length) { alert('변경할 항목을 먼저 선택해주세요.'); return; }
   const ids = checked.map(cb => cb.dataset.id);
   if (!confirm(`선택한 ${ids.length}건을 '${status}'로 변경하시겠습니까?`)) return;
-  const { error } = await supabase
-    .from('item_mappings')
-    .update({
-      status,
-      claimed_by: null,
-      claimed_at: null,
-      updated_at: new Date().toISOString(),
-    })
-    .in('id', ids);
+  const { error } = await adminRequest('status', { ids: ids, status });
   if (error) { alert('상태 변경 실패: ' + error.message); return; }
   loadDashboard();
 });

@@ -145,6 +145,12 @@ test('integration merge preserves ID/history and resets submitted claims; create
   assert.deepEqual((await call('pda/status?id=' + id)).data, []);
 });
 
+test('integration refuses TO values with outer whitespace rather than creating jobs the legacy RPC cannot complete', async () => {
+  const body = mapping('BAD-TO', 'FROM', ' TO-A ');
+  assert.equal((await call('integration/mappings', body, bearer)).status, 400);
+  assert.equal((await call('integration/upsert', [body], bearer)).status, 400);
+});
+
 test('Supabase REST dry-run is read-only, copy preserves history and identical replay is safe', async () => {
   await owner.query('truncate public.placement_logs, public.item_mappings');
   const id = '46bed26a-4398-41c3-a7b6-aee6f56ac542';

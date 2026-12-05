@@ -26,7 +26,7 @@ function normalizeMappings(input, merge) {
     text(item_code); text(from_location);
     if (!Array.isArray(to_locations) || !to_locations.length || (locations += to_locations.length) > 5000 ||
         !Array.isArray(to_quantities) || to_locations.length !== to_quantities.length ||
-        !to_locations.every(v => valid(v) && !v.includes('~')) ||
+        !to_locations.every(v => valid(v) && v === v.trim() && !v.includes('~')) ||
         new Set(to_locations.map(v => v.trim().toLowerCase())).size !== to_locations.length ||
         !to_quantities.every(v => Number.isInteger(v) && v >= 1 && v <= 2147483647)) invalid();
     const key = JSON.stringify([item_code, from_location]);
